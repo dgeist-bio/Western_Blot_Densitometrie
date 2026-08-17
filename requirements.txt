@@ -1,0 +1,6 @@
+numpy
+matplotlib
+Pillow
+tifffile
+customtkinter
+scipy

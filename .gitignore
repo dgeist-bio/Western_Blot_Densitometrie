@@ -1,0 +1,17 @@
+# Virtuelle Umgebung (DAS IST DER HAUPTVERDÄCHTIGE!)
+venv/
+env/
+ENV/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDEs und Editor-Dateien
+.vscode/
+.idea/
+.DS_Store
+
+# Exportierte PDFs oder temporäre Test-Ergebnisse
+*.pdf
