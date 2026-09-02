@@ -1,4 +1,27 @@
+### 2026-09-02 v.0.2.0
+
+## Added
+- Added a progress bar and multi-line status messages for Tiff loading, background correction, lane detection, top-hat reprocessing
+- Particle filtering
+- Continuous lanes remain detectable
+- Title above the buttons: Western Blot Densitometry
+- Size sliders for minimum size of lanes
+- X- and y-slider aligned to background level and sensititvity slider
+- Sliders uses percentages
+- Top-hat processsing implented
+- Sliders are showing two decimals
+- Sensitivity slider supports 0.01 % increments
+- Sliders are the same size
+- Added a numeric value to the sensitivity slider
+- Added button for processing image
+
+## Changed
+
+- Sensitivität to Sensitivity (german to englisch)
+
+
 ### 2026-08-17 v.0.1.0
+
 
 ## Added
 - GUI for opening .tiff files from western blots, which calculates the number of lanes.

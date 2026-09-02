@@ -82,7 +82,25 @@ def rolling_ball_background(img, radius=30):
     return background
 
 
-def detect_lanes(img, background_level=0.15, prominence=0.02, smooth_window=None, radius=30, sigma=2.0, precomputed_bg=None):
+def top_hat_filter(img, radius=15):
+    img = np.asarray(img, dtype=float)
+    if img.ndim != 2:
+        raise ValueError('top_hat_filter expects a 2D array.')
+
+    radius = max(1, int(radius))
+    radius = min(radius, max(1, min(img.shape) // 2))
+    background = grey_opening(img, footprint=_disk_footprint(radius))
+    top_hat = np.clip(img - background, 0.0, None)
+    scale = np.percentile(top_hat, 99.5)
+    if scale <= 0:
+        return img.copy()
+
+    # Keep the original signal so broad, weak lanes are not removed.
+    enhancement = np.clip(top_hat / scale, 0.0, 1.0)
+    return np.clip(img + 0.35 * enhancement, 0.0, 1.0)
+
+
+def detect_lanes(img, background_level=0.15, prominence=0.02, min_lane_width=0.0, min_lane_height=0.0, smooth_window=None, radius=30, sigma=2.0, precomputed_bg=None):
     img = np.asarray(img, dtype=float)
     if img.ndim != 2:
         raise ValueError('detect_lanes expects a 2D array.')
@@ -141,21 +159,43 @@ def detect_lanes(img, background_level=0.15, prominence=0.02, smooth_window=None
                 start = max(0, center - half_width)
                 end = min(img.shape[1] - 1, center + half_width)
 
+            if end - start + 1 < min_lane_width:
+                continue
+
+            lane_signal = corrected[:, start:end + 1]
+            lane_threshold = np.max(lane_signal) * background_level
+            active_rows = np.any(lane_signal > lane_threshold, axis=1)
+            active_groups = np.diff(np.r_[False, active_rows, False].astype(int))
+            group_starts = np.flatnonzero(active_groups == 1)
+            group_ends = np.flatnonzero(active_groups == -1)
+            longest_active_run = max(
+                (end - start for start, end in zip(group_starts, group_ends)),
+                default=0,
+            )
+            if longest_active_run < min_lane_height:
+                continue
             lanes.append((start, end, int(center)))
 
     return lanes, profile_s, min_height
 
 
-def get_lane_pixels(img, lanes):
+def get_lane_pixels(img, lanes, background_level=0.15, precomputed_bg=None):
     img = np.asarray(img, dtype=float)
     if not lanes:
         return np.empty((0, 2), dtype=int)
+
+    if precomputed_bg is None:
+        background = rolling_ball_background(img)
+    else:
+        background = np.asarray(precomputed_bg, dtype=float)
+    corrected = np.clip(img - background, 0.0, None)
+    threshold = np.max(corrected) * float(background_level)
 
     lane_columns = np.zeros(img.shape[1], dtype=bool)
     for start, end, _ in lanes:
         lane_columns[start:end + 1] = True
 
-    lane_mask = np.zeros_like(img, dtype=bool)
-    lane_mask[:, lane_columns] = True
+    lane_mask = (corrected > threshold)
+    lane_mask[:, ~lane_columns] = False
     points = np.argwhere(lane_mask)
     return points
