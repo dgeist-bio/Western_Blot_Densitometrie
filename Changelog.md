@@ -1,3 +1,16 @@
+### 2026-09-03 v.0.3.0
+
+## Added
+
+- Header with Bearbeiter, Reviewer, Date/Signature
+- Date/time, script version, and TIFF filename
+- Three KPIs
+- Unprocessed TIFF image
+- Lane table with start/end/center and area under curve
+- Detected lanes and pixels matching the preview
+- Background, sensitivity, X/Y minimum settings
+- Image dimensions and pixel-axis labels
+
 ### 2026-09-02 v.0.2.0
 
 ## Added

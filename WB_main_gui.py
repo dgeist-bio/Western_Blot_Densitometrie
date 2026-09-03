@@ -3,17 +3,17 @@ from tkinter import filedialog, messagebox
 import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
-from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
 from WB_calculations import detect_lanes, get_lane_pixels, load_tiff, rolling_ball_background, top_hat_filter
+from WB_exported_pdf import export_pdf
 
 
 class WBApp:
     def __init__(self, root):
         self.root = root
         self.root.title('Western Blot Densitometrie - v.0.2.0')
-        self.root.geometry('700x300')
+        self.root.geometry('1000x600')
         self.root.minsize(600, 300)
 
         ctk.set_appearance_mode('dark')
@@ -308,31 +308,19 @@ class WBApp:
             return
 
         try:
-            with PdfPages(file_path) as pdf:
-                fig_main = plt.figure(figsize=(8.27, 11.69))
-                fig_main.suptitle(f'Western blot analysis\nFile: {self.path}\nDetected lanes: {len(self.lanes)}', y=0.98, fontsize=10)
-                ax_main = fig_main.add_subplot(111)
-                ax_main.imshow(self.img, cmap='gray', aspect='auto')
-                if len(self.lane_pixels) > 0:
-                    ax_main.scatter(self.lane_pixels[:, 1], self.lane_pixels[:, 0], s=8, color='red', alpha=0.8)
-                ax_main.set_title('Detected lanes', fontsize=10)
-                ax_main.axis('off')
-                fig_main.tight_layout(rect=[0, 0, 1, 0.95])
-                pdf.savefig(fig_main, dpi=300)
-                plt.close(fig_main)
-
-                fig_points = plt.figure(figsize=(8.27, 11.69))
-                fig_points.suptitle(f'Detected points / pixels\nFile: {self.path}', y=0.98, fontsize=10)
-                ax_points = fig_points.add_subplot(111)
-                ax_points.imshow(self.img, cmap='gray', aspect='auto')
-                if len(self.lane_pixels) > 0:
-                    ax_points.scatter(self.lane_pixels[:, 1], self.lane_pixels[:, 0], s=8, color='red', alpha=0.8)
-                ax_points.set_title('Red-marked detection points', fontsize=10)
-                ax_points.axis('off')
-                fig_points.tight_layout(rect=[0, 0, 1, 0.95])
-                pdf.savefig(fig_points, dpi=300)
-                plt.close(fig_points)
-
+            export_pdf(
+                file_path,
+                image=self.img,
+                analysis_image=self.analysis_img,
+                analysis_background=self.analysis_bg,
+                lanes=self.lanes,
+                lane_pixels=self.lane_pixels,
+                source_path=self.path,
+                background_level=self.background_level,
+                sensitivity=self.prominence_level,
+                min_lane_width=self.min_lane_width,
+                min_lane_height=self.min_lane_height,
+            )
             messagebox.showinfo('Saved', f'PDF saved to {file_path}')
         except Exception as exc:
             messagebox.showerror('Error', f'Failed to save PDF: {exc}')
