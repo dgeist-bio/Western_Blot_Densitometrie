@@ -199,3 +199,36 @@ def get_lane_pixels(img, lanes, background_level=0.15, precomputed_bg=None):
     lane_mask[:, ~lane_columns] = False
     points = np.argwhere(lane_mask)
     return points
+
+
+def get_lane_intensity_records(img, lanes, lane_pixels, precomputed_bg=None):
+    """Return 2D coordinates and raw/background-corrected intensity for each lane."""
+    image = np.asarray(img, dtype=float)
+    if precomputed_bg is None:
+        background = rolling_ball_background(image)
+    else:
+        background = np.asarray(precomputed_bg, dtype=float)
+    corrected = np.clip(image - background, 0.0, None)
+    points = np.asarray(lane_pixels, dtype=int)
+    records = []
+
+    for lane_number, (start, end, _) in enumerate(lanes, start=1):
+        lane_points = points[(points[:, 1] >= start) & (points[:, 1] <= end)] if points.size else np.empty((0, 2), dtype=int)
+        pixels = []
+        for y, x in lane_points:
+            pixels.append({
+                'x': int(x),
+                'y': int(y),
+                'raw_intensity': float(image[y, x]),
+                'corrected_intensity': float(corrected[y, x]),
+            })
+        records.append({
+            'lane': lane_number,
+            'x_start': int(start),
+            'x_end': int(end),
+            'pixel_count': len(pixels),
+            'raw_intensity_sum': float(sum(pixel['raw_intensity'] for pixel in pixels)),
+            'corrected_intensity_sum': float(sum(pixel['corrected_intensity'] for pixel in pixels)),
+            'pixels': pixels,
+        })
+    return records

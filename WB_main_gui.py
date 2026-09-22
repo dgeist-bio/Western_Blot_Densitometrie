@@ -5,26 +5,25 @@ matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
 
-from WB_calculations import detect_lanes, get_lane_pixels, load_tiff, rolling_ball_background, top_hat_filter
-from WB_exported_pdf import export_pdf
+from WB_calculations import detect_lanes, get_lane_intensity_records, get_lane_pixels, load_tiff, rolling_ball_background, top_hat_filter
+from WB_exported_pdf import export_json, export_pdf
 
 
 class WBApp:
     def __init__(self, root):
         self.root = root
-        self.root.title('Western Blot Densitometrie - v.0.2.0')
+        self.root.title('Western Blot Densitometrie - v.1.0.0')
         self.root.geometry('1000x600')
         self.root.minsize(600, 300)
 
         ctk.set_appearance_mode('dark')
         ctk.set_default_color_theme('blue')
 
-        self.img = None
-        self.analysis_img = None
-        self.analysis_bg = None
-        self.path = None
-        self.lanes = []
-        self.lane_pixels = []
+        self.image_data = {
+            'target': {'img': None, 'analysis_img': None, 'analysis_bg': None, 'path': None, 'lanes': [], 'lane_pixels': [], 'lane_intensities': []},
+            'reference': {'img': None, 'analysis_img': None, 'analysis_bg': None, 'path': None, 'lanes': [], 'lane_pixels': [], 'lane_intensities': []},
+        }
+        self.preview_kind = 'target'
         self.background_level = 0.15
         self.prominence_level = 0.02  # Standardwert für den Prominence-Slider
         self.min_lane_width = 0.005
@@ -42,11 +41,17 @@ class WBApp:
         self.button_row = ctk.CTkFrame(self.top_bar, fg_color='transparent')
         self.button_row.pack(anchor='center')
 
-        self.open_button = ctk.CTkButton(self.button_row, text='Open .tiff', command=self.open_file, width=150)
-        self.open_button.pack(side='left', padx=(0, 10))
+        self.target_button = ctk.CTkButton(self.button_row, text='Open target gene', command=lambda: self.open_file('target'), width=150)
+        self.target_button.pack(side='left', padx=(0, 10))
+
+        self.reference_button = ctk.CTkButton(self.button_row, text='Open reference gene', command=lambda: self.open_file('reference'), width=150)
+        self.reference_button.pack(side='left', padx=(0, 10))
 
         self.export_button = ctk.CTkButton(self.button_row, text='Export PDF', command=self.export_pdf, width=150)
         self.export_button.pack(side='left', padx=(0, 10))
+
+        self.export_json_button = ctk.CTkButton(self.button_row, text='Export JSON', command=self.export_json, width=150)
+        self.export_json_button.pack(side='left', padx=(0, 10))
 
         self.reprocess_button = ctk.CTkButton(
             self.button_row,
@@ -56,6 +61,15 @@ class WBApp:
             state='disabled',
         )
         self.reprocess_button.pack(side='left')
+
+        self.preview_controls = ctk.CTkFrame(self.main, fg_color='transparent')
+        self.preview_controls.pack(fill='x', padx=16, pady=(0, 4))
+        self.previous_button = ctk.CTkButton(self.preview_controls, text='<', command=lambda: self.change_preview(-1), width=42)
+        self.previous_button.pack(side='left')
+        self.preview_label = ctk.CTkLabel(self.preview_controls, text='Target gene')
+        self.preview_label.pack(side='left', expand=True)
+        self.next_button = ctk.CTkButton(self.preview_controls, text='>', command=lambda: self.change_preview(1), width=42)
+        self.next_button.pack(side='right')
 
         # WICHTIG: Labels zuerst erstellen, damit sie beim Laden des Bildes direkt existieren
         self.result_label = ctk.CTkLabel(self.main, text='No image loaded', anchor='w')
@@ -159,28 +173,36 @@ class WBApp:
     def on_background_change(self, value):
         self.background_level = float(value) / 100.0
         self.background_value.configure(text=f'{float(value):.2f}%')
-        if self.img is not None:
-            self.process_and_show()
+        for kind, data in self.image_data.items():
+            if data['img'] is not None:
+                self.process_image(kind)
+        self.show_preview()
 
     def on_prominence_change(self, value):
         self.prominence_level = float(value) / 100.0
         self.prominence_value.configure(text=f'{self.prominence_level:.2%}')
-        if self.img is not None:
-            self.process_and_show()
+        for kind, data in self.image_data.items():
+            if data['img'] is not None:
+                self.process_image(kind)
+        self.show_preview()
 
     def on_x_size_change(self, value):
         self.min_lane_width = float(value) / 100.0
         self.x_size_value.configure(text=f'{float(value):.2f}%')
-        if self.img is not None:
-            self.process_and_show()
+        for kind, data in self.image_data.items():
+            if data['img'] is not None:
+                self.process_image(kind)
+        self.show_preview()
 
     def on_y_size_change(self, value):
         self.min_lane_height = float(value) / 100.0
         self.y_size_value.configure(text=f'{float(value):.2f}%')
-        if self.img is not None:
-            self.process_and_show()
+        for kind, data in self.image_data.items():
+            if data['img'] is not None:
+                self.process_image(kind)
+        self.show_preview()
 
-    def open_file(self):
+    def open_file(self, kind='target'):
         path = filedialog.askopenfilename(filetypes=[('TIFF files', '*.tif;*.tiff'), ('All files', '*.*')])
         if not path:
             return
@@ -202,10 +224,12 @@ class WBApp:
             self.set_processing_status('Ready', 'Open a TIFF image to begin.', 0)
             return
             
-        self.img = img
-        self.analysis_img = img
-        self.analysis_bg = rolling_ball_background(img, radius=30)
-        self.path = path
+        data = self.image_data[kind]
+        data['img'] = img
+        data['analysis_img'] = img
+        data['analysis_bg'] = rolling_ball_background(img, radius=30)
+        data['path'] = path
+        self.preview_kind = kind
         self.reprocess_button.configure(state='normal')
         self.root.geometry('1100x780')
         self.set_processing_status(
@@ -213,15 +237,17 @@ class WBApp:
             'Detecting lanes with current settings...\nRendering the preview...',
             0.75,
         )
-        self.process_and_show()
+        self.process_image(kind)
+        self.show_preview()
         self.set_processing_status(
             'Image loaded',
-            f'Analysis complete.\n{len(self.lanes)} lanes detected.',
+            f'{kind.title()} gene analysis complete.\n{len(data["lanes"])} lanes detected.',
             1,
         )
 
     def reprocess_image(self):
-        if self.img is None:
+        loaded = [kind for kind, data in self.image_data.items() if data['img'] is not None]
+        if not loaded:
             return
 
         self.set_processing_status(
@@ -230,13 +256,10 @@ class WBApp:
             0.2,
         )
         try:
-            self.analysis_img = top_hat_filter(self.img, radius=15)
-            self.set_processing_status(
-                'Reprocessing image',
-                'Top-hat filter complete.\nCalculating background correction...',
-                0.55,
-            )
-            self.analysis_bg = rolling_ball_background(self.analysis_img, radius=30)
+            for kind in loaded:
+                data = self.image_data[kind]
+                data['analysis_img'] = top_hat_filter(data['img'], radius=15)
+                data['analysis_bg'] = rolling_ball_background(data['analysis_img'], radius=30)
         except Exception as exc:
             messagebox.showerror('Error', f'Failed to pre-process image: {exc}')
             self.set_processing_status('Image loaded', 'Reprocessing failed.', 0)
@@ -247,10 +270,12 @@ class WBApp:
             'Detecting lanes with the processed image...\nRendering the preview...',
             0.8,
         )
-        self.process_and_show()
+        for kind in loaded:
+            self.process_image(kind)
+        self.show_preview()
         self.set_processing_status(
             'Reprocessing complete',
-            f'Processed image analyzed.\n{len(self.lanes)} lanes detected.',
+            f'Processed images analyzed.\n{sum(len(self.image_data[kind]["lanes"]) for kind in loaded)} lanes detected.',
             1,
         )
 
@@ -260,44 +285,68 @@ class WBApp:
         self.progress_bar.set(progress)
         self.root.update_idletasks()
 
-    def process_and_show(self):
-        if self.img is None:
+    def process_image(self, kind):
+        data = self.image_data[kind]
+        if data['img'] is None:
             return
 
         lanes, _, _ = detect_lanes(
-            self.analysis_img,
+            data['analysis_img'],
             background_level=self.background_level,
             prominence=self.prominence_level,
-            min_lane_width=self.analysis_img.shape[1] * self.min_lane_width,
-            min_lane_height=self.analysis_img.shape[0] * self.min_lane_height,
-            precomputed_bg=self.analysis_bg
+            min_lane_width=data['analysis_img'].shape[1] * self.min_lane_width,
+            min_lane_height=data['analysis_img'].shape[0] * self.min_lane_height,
+            precomputed_bg=data['analysis_bg']
         )
-        self.lanes = lanes
-        self.lane_pixels = get_lane_pixels(
-            self.analysis_img,
-            lanes=self.lanes,
+        data['lanes'] = lanes
+        data['lane_pixels'] = get_lane_pixels(
+            data['analysis_img'],
+            lanes=lanes,
             background_level=self.background_level,
-            precomputed_bg=self.analysis_bg,
+            precomputed_bg=data['analysis_bg'],
+        )
+        data['lane_intensities'] = get_lane_intensity_records(
+            data['analysis_img'],
+            lanes,
+            data['lane_pixels'],
+            precomputed_bg=data['analysis_bg'],
         )
 
-        count = len(lanes)
+    def show_preview(self):
+        data = self.image_data[self.preview_kind]
+        if data['img'] is None:
+            return
+
+        count = len(data['lanes'])
+        self.preview_label.configure(text=f'{self.preview_kind.title()} gene')
         self.result_label.configure(text=f'{count} lanes detected · cutoff {self.background_level:.2f} · sens {self.prominence_level:.3f}')
 
         if not self.preview_frame.winfo_ismapped():
             self.preview_frame.pack(fill='both', expand=True, padx=16, pady=(0, 16))
 
         self.ax.clear()
-        self.ax.imshow(self.img, cmap='gray', aspect='auto')
-        if len(self.lane_pixels) > 0:
-            self.ax.scatter(self.lane_pixels[:, 1], self.lane_pixels[:, 0], s=4, color='red', alpha=0.5)
-        self.ax.set_title(f'Western blot preview · {count} lanes')
+        self.ax.imshow(data['img'], cmap='gray', aspect='auto')
+        if len(data['lane_pixels']) > 0:
+            self.ax.scatter(data['lane_pixels'][:, 1], data['lane_pixels'][:, 0], s=4, color='red', alpha=0.5)
+        self.ax.set_title(f'{self.preview_kind.title()} gene preview · {count} lanes')
         self.ax.axis('off')
         self.fig.tight_layout()
         self.canvas.draw()
 
+    def change_preview(self, direction):
+        kinds = ['target', 'reference']
+        self.preview_kind = kinds[(kinds.index(self.preview_kind) + direction) % len(kinds)]
+        self.show_preview()
+
     def export_pdf(self):
-        if self.img is None:
-            messagebox.showinfo('No Image', 'Open a TIFF image first.')
+        if any(data['img'] is None for data in self.image_data.values()):
+            messagebox.showinfo('Images missing', 'Open both the target and reference gene TIFF images first.')
+            return
+        if len(self.image_data['target']['lanes']) != len(self.image_data['reference']['lanes']):
+            messagebox.showwarning(
+                'Lane count mismatch',
+                'The target and reference images must have the same number of lanes before exporting the PDF.',
+            )
             return
 
         file_path = filedialog.asksaveasfilename(
@@ -310,12 +359,8 @@ class WBApp:
         try:
             export_pdf(
                 file_path,
-                image=self.img,
-                analysis_image=self.analysis_img,
-                analysis_background=self.analysis_bg,
-                lanes=self.lanes,
-                lane_pixels=self.lane_pixels,
-                source_path=self.path,
+                target=self.image_data['target'],
+                reference=self.image_data['reference'],
                 background_level=self.background_level,
                 sensitivity=self.prominence_level,
                 min_lane_width=self.min_lane_width,
@@ -326,6 +371,32 @@ class WBApp:
             messagebox.showerror('Error', f'Failed to save PDF: {exc}')
         finally:
             plt.close('all')
+
+    def export_json(self):
+        if any(data['img'] is None for data in self.image_data.values()):
+            messagebox.showinfo('Images missing', 'Open both the target and reference gene TIFF images first.')
+            return
+
+        file_path = filedialog.asksaveasfilename(
+            defaultextension='.json',
+            filetypes=[('JSON', '*.json')],
+        )
+        if not file_path:
+            return
+
+        try:
+            export_json(
+                file_path,
+                target=self.image_data['target'],
+                reference=self.image_data['reference'],
+                background_level=self.background_level,
+                sensitivity=self.prominence_level,
+                min_lane_width=self.min_lane_width,
+                min_lane_height=self.min_lane_height,
+            )
+            messagebox.showinfo('Saved', f'JSON saved to {file_path}')
+        except Exception as exc:
+            messagebox.showerror('Error', f'Failed to save JSON: {exc}')
 
 
 def main():
